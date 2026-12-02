@@ -2,11 +2,26 @@ import csv
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
 def read_csv(path):
-    with open(path,'r',encoding='utf-8') as file:
-        data = []
-        for row in csv.DictReader(file):
-            data.append(row)
-    return data
+
+    required_fields = [
+        'sale_id',
+        'product',
+        'quantity',
+        'unit_price',
+        'date'
+    ]
+
+    with open(path,'r',encoding='utf-8') as file:  
+        reader = csv.DictReader(file)
+        fields = reader.fieldnames or []
+        missing = set(required_fields) - set(fields)
+        message = ','.join(sorted(missing))
+
+        if missing :
+            raise ValueError(f"Missing required CSV columns:{message}")
+    
+        return list(reader)
+            
 
 def validate_csv(data):
     
@@ -14,7 +29,8 @@ def validate_csv(data):
     invalid = []
     seen_ids = []
     for row in data:
-        
+
+        #Verifying quantity
         try:
             copy = row.copy()
             copy['errors'] = []
@@ -26,6 +42,7 @@ def validate_csv(data):
         if not copy["product"].strip():
             copy["errors"].append("Product name is empty")
 
+        #Verifying unit_price
         try:
             price = Decimal(copy['unit_price'])
             if not price.is_finite():
@@ -35,6 +52,7 @@ def validate_csv(data):
         except InvalidOperation:
             copy["errors"].append("Unit price must be a finite, non-negative number")
 
+        #Verifying date
         try:
             parsed_date = datetime.strptime(copy["date"], "%Y-%m-%d")
             if(copy["date"] != parsed_date.date().isoformat()):
@@ -43,6 +61,7 @@ def validate_csv(data):
         except ValueError:
             copy["errors"].append("Sales date must be in format YYYY-MM-DD")
 
+        #Verifying sale_id
         try:
             id_check = int(copy["sale_id"])
             if id_check <= 0 or id_check in seen_ids:
@@ -99,7 +118,7 @@ def display_report(results):
 if __name__ == "__main__": 
     test_data = [
     # Reject this row for its price, but don't reserve ID 1001.
-    {"sale_id": "1001", "product": "Backpack", "quantity": "1", "unit_price": "abc", "date": "2026-11-18"},
+    {"sale_id": "1001", "quantity": "1", "unit_price": "abc", "date": "2026-11-18"},
 
     # Accept Notebook, then reject Stapler because "01001" also converts to 1001.
     {"sale_id": "1001", "product": "Notebook", "quantity": "2", "unit_price": "15.50", "date": "2026-11-18"},
@@ -116,7 +135,7 @@ if __name__ == "__main__":
     {"sale_id": "0", "product": "Binder", "quantity": "1", "unit_price": "8.00", "date": "2026-11-18"},
     {"sale_id": "abc", "product": "Ruler", "quantity": "1", "unit_price": "3.00", "date": "2026-11-18"},
 ]
-    data = test_data
+    data = read_csv('./data/missing_column.csv')
     valid_data, invalid = validate_csv(data)
     sales = calculate_results(valid_data)
     display_report(sales)
