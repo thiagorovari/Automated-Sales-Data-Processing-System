@@ -1,6 +1,7 @@
 import argparse
 import csv
 import logging
+import sys
 from datetime import date
 from decimal import Decimal, DecimalException, InvalidOperation
 
@@ -11,21 +12,25 @@ REQUIRED_FIELDS = {"sale_id", "product", "quantity", "unit_price", "date"}
 def read_csv(path):
     """Read a UTF-8 CSV without changing its field values."""
     with open(path, encoding="utf-8-sig", newline="") as file:
-        reader = csv.DictReader(file, strict=True)
-        try:
-            fields = reader.fieldnames or []
-            missing = REQUIRED_FIELDS.difference(fields)
-            if missing:
-                raise ValueError(
-                    "Missing required CSV columns: " + ", ".join(sorted(missing))
-                )
-            if len(fields) != len(set(fields)):
-                raise ValueError("CSV header contains duplicate column names")
-            return list(reader)
-        except csv.Error as error:
+        return read_csv_stream(file)[1]
+
+
+def read_csv_stream(file):
+    reader = csv.DictReader(file, strict=True)
+    try:
+        fields = reader.fieldnames or []
+        missing = REQUIRED_FIELDS.difference(fields)
+        if missing:
             raise ValueError(
-                f"Malformed CSV at or near line {reader.reader.line_num}: {error}"
-            ) from error
+                "Missing required CSV columns: " + ", ".join(sorted(missing))
+            )
+        if len(fields) != len(set(fields)):
+            raise ValueError("CSV header contains duplicate column names")
+        return fields, list(reader)
+    except csv.Error as error:
+        raise ValueError(
+            f"Malformed CSV at or near line {reader.reader.line_num}: {error}"
+        ) from error
 
 
 def _positive_integer(value):
@@ -61,6 +66,28 @@ def _valid_date(value):
         return False
 
 
+def validation_errors(row, seen_ids=()):
+    errors = []
+    product = row.get("product")
+    sale_id = _positive_integer(row.get("sale_id"))
+
+    if _positive_integer(row.get("quantity")) is None:
+        errors.append("Quantity must be a positive integer")
+    if not isinstance(product, str) or not product.strip():
+        errors.append("Product name must be non-empty text")
+    if not _valid_price(row.get("unit_price")):
+        errors.append("Unit price must be a finite, positive number")
+    if not _valid_date(row.get("date")):
+        errors.append("Sales date must be a valid date in format YYYY-MM-DD")
+    if sale_id is None:
+        errors.append("Sale ID must be a positive integer")
+    elif sale_id in seen_ids:
+        errors.append("Duplicate sale ID")
+    if None in row:
+        errors.append("Record has more fields than the CSV header")
+    return errors
+
+
 def validate_csv(data):
     """Return copies of accepted and rejected rows with their validation errors."""
     valid = []
@@ -68,24 +95,7 @@ def validate_csv(data):
     seen_ids = set()
 
     for record_number, row in enumerate(data, start=1):
-        errors = []
-        product = row.get("product")
-        sale_id = _positive_integer(row.get("sale_id"))
-
-        if _positive_integer(row.get("quantity")) is None:
-            errors.append("Quantity must be a positive integer")
-        if not isinstance(product, str) or not product.strip():
-            errors.append("Product name must be non-empty text")
-        if not _valid_price(row.get("unit_price")):
-            errors.append("Unit price must be a finite, positive number")
-        if not _valid_date(row.get("date")):
-            errors.append("Sales date must be a valid date in format YYYY-MM-DD")
-        if sale_id is None:
-            errors.append("Sale ID must be a positive integer")
-        elif sale_id in seen_ids:
-            errors.append("Duplicate sale ID")
-        if None in row:
-            errors.append("Record has more fields than the CSV header")
+        errors = validation_errors(row, seen_ids)
 
         checked_row = row.copy()
         checked_row["errors"] = errors
@@ -95,7 +105,7 @@ def validate_csv(data):
                 "Rejected data record %d (%s)", record_number, ", ".join(errors)
             )
         else:
-            seen_ids.add(sale_id)
+            seen_ids.add(_positive_integer(row["sale_id"]))
             valid.append(checked_row)
 
     return valid, invalid
@@ -132,8 +142,16 @@ def display_report(results):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in {"import", "history"}:
+        from .persistence_cli import main as persistence_main
+
+        return persistence_main(argv)
+
     parser = argparse.ArgumentParser(
-        description="Validate and report on sales CSV data."
+        description="Validate and report on sales CSV data.",
+        epilog="Use 'salessystem import --help' for persistent imports or "
+        "'salessystem history --help' for historical queries.",
     )
     parser.add_argument("csv_path", help="Path to a UTF-8 sales CSV")
     args = parser.parse_args(argv)

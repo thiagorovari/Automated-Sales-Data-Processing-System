@@ -6,3 +6,5 @@ __pycache__/
 /AGENTS.md
 /data/*.csv
 /src/image.png
+/.env
+/reconciliation/
