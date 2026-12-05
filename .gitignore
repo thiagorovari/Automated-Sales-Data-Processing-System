@@ -1,0 +1,8 @@
+.mypy_cache_/
+.mypy_cache/
+.pytest_cache/
+.venv/
+__pycache__/
+/AGENTS.md
+/data/*.csv
+/src/image.png
